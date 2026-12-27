@@ -1,4 +1,4 @@
-# Aarav & Meera — wedding invitation
+# Arshdeep Rattan & Muskan — wedding invitation
 
 A responsive wedding invitation and organizer portal built with React, Vite, TypeScript, Tailwind CSS, Motion, and Supabase. The guest page is at `/`; the private organizer sign-in is at `/admin`.
 
