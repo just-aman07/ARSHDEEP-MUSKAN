@@ -1,18 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
-  Check,
   ChevronDown,
   Clock3,
   Flower2,
   Heart,
   MapPin,
   Menu,
-  Mic,
   Sparkles,
   X,
 } from 'lucide-react'
@@ -21,12 +19,6 @@ import { gallery, events, wedding } from './config'
 
 const eventIcons = [Flower2, Sparkles]
 const eventIds = ['sehrabandi', 'baraat']
-const attendanceOptions = [
-  { value: 'yes', label: 'Joyfully accepts' },
-  { value: 'no', label: 'Regretfully declines' },
-  { value: 'maybe', label: 'Not quite sure yet' },
-] as const
-type Attendance = (typeof attendanceOptions)[number]['value']
 
 function useCountdown() {
   const [remaining, setRemaining] = useState(() => Date.parse(wedding.date) - Date.now())
@@ -320,161 +312,7 @@ function Venue() {
   )
 }
 
-function useVoiceRecorder() {
-  const [recording, setRecording] = useState(false)
-  const [seconds, setSeconds] = useState(0)
-  const [audioBlob, setAudioBlob] = useState<Blob | null>(null)
-  const [audioUrl, setAudioUrl] = useState('')
-  const [error, setError] = useState('')
-  const recorder = useRef<MediaRecorder | null>(null)
-  const stream = useRef<MediaStream | null>(null)
-  const chunks = useRef<Blob[]>([])
-
-  useEffect(() => {
-    return () => {
-      stream.current?.getTracks().forEach((track) => track.stop())
-      if (audioUrl) URL.revokeObjectURL(audioUrl)
-    }
-  }, [audioUrl])
-
-  useEffect(() => {
-    if (!recording) return
-    const interval = window.setInterval(() => setSeconds((value) => value + 1), 1000)
-    return () => window.clearInterval(interval)
-  }, [recording])
-
-  async function toggleRecording() {
-    setError('')
-    if (recording) {
-      recorder.current?.stop()
-      stream.current?.getTracks().forEach((track) => track.stop())
-      setRecording(false)
-      return
-    }
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
-      setError('Audio recording is not supported in this browser.')
-      return
-    }
-    try {
-      const currentStream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      stream.current = currentStream
-      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg']
-      const mimeType = candidates.find((candidate) => MediaRecorder.isTypeSupported(candidate))
-      const currentRecorder = new MediaRecorder(currentStream, mimeType ? { mimeType } : undefined)
-      recorder.current = currentRecorder
-      chunks.current = []
-      currentRecorder.ondataavailable = (event) => {
-        if (event.data.size) chunks.current.push(event.data)
-      }
-      currentRecorder.onstop = () => {
-        const blob = new Blob(chunks.current, { type: currentRecorder.mimeType || 'audio/webm' })
-        if (blob.size > 3 * 1024 * 1024) {
-          setError('That recording is larger than 3 MB. Please record a shorter message.')
-          return
-        }
-        if (audioUrl) URL.revokeObjectURL(audioUrl)
-        setAudioBlob(blob)
-        setAudioUrl(URL.createObjectURL(blob))
-      }
-      currentRecorder.start()
-      setSeconds(0)
-      setAudioBlob(null)
-      setAudioUrl('')
-      setRecording(true)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : ''
-      setError(
-        message.toLowerCase().includes('permission') || message.toLowerCase().includes('denied')
-          ? 'Microphone access was declined. Allow microphone access in your browser settings and try again.'
-          : 'We could not access your microphone. Please check your device settings and try again.',
-      )
-    }
-  }
-
-  function removeRecording() {
-    if (audioUrl) URL.revokeObjectURL(audioUrl)
-    setAudioBlob(null)
-    setAudioUrl('')
-    setSeconds(0)
-    setError('')
-  }
-
-  return { recording, seconds, audioBlob, audioUrl, error, toggleRecording, removeRecording }
-}
-
-function formatDuration(seconds: number) {
-  return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
-}
-
 function RSVPForm() {
-  const voice = useVoiceRecorder()
-  const [name, setName] = useState('')
-  const [phone, setPhone] = useState('')
-  const [attendance, setAttendance] = useState<Attendance | ''>('')
-  const [attendeeCount, setAttendeeCount] = useState(1)
-  const [companions, setCompanions] = useState<string[]>([])
-  const [dietary, setDietary] = useState('')
-  const [requests, setRequests] = useState('')
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const [sending, setSending] = useState(false)
-  const [submitted, setSubmitted] = useState(false)
-
-  function changeCount(value: number) {
-    const next = Math.max(1, Math.min(12, value))
-    setAttendeeCount(next)
-    setCompanions((current) => Array.from({ length: Math.max(0, next - 1) }, (_, index) => current[index] || ''))
-  }
-
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    setError('')
-    if (!attendance) {
-      setError('Please let us know if you will be joining us.')
-      return
-    }
-    if (attendance === 'yes' && companions.some((guest) => !guest.trim())) {
-      setError('Please add the full name of each accompanying guest.')
-      return
-    }
-    setSending(true)
-    try {
-      let audio: { base64: string; mimeType: string } | null = null
-      if (voice.audioBlob) {
-        const base64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onerror = () => reject(new Error('We could not read your voice message. Please try recording it again.'))
-          reader.onload = () => resolve(String(reader.result).split(',')[1] || '')
-          reader.readAsDataURL(voice.audioBlob as Blob)
-        })
-        audio = { base64, mimeType: voice.audioBlob.type || 'audio/webm' }
-      }
-      const response = await fetch('/api/submit-rsvp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          name: name.trim(),
-          phone: phone.trim(),
-          attendance,
-          attendeeCount: attendance === 'yes' ? attendeeCount : 0,
-          companions: attendance === 'yes' ? companions.map((guest) => guest.trim()) : [],
-          dietary: attendance === 'yes' ? dietary.trim() : '',
-          requests: requests.trim(),
-          message: message.trim(),
-          audio,
-        }),
-      })
-      const result = await response.json() as { error?: string }
-      if (!response.ok) throw new Error(result.error || 'We could not save your response. Please try again.')
-      setSubmitted(true)
-      document.getElementById('rsvp')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Something went wrong. Please try again.')
-    } finally {
-      setSending(false)
-    }
-  }
-
   return (
     <section className="rsvp-section section-pad" id="rsvp">
       <div className="rsvp-side">
@@ -482,96 +320,12 @@ function RSVPForm() {
         <h2>Will you<br />be there?</h2>
         <span className="small-flourish">✳</span>
         <p className="rsvp-side-copy">Your presence is the loveliest present. Please let us know if you can celebrate with us.</p>
-        <p className="rsvp-side-note">Please reply to<br />{wedding.rsvpContacts.join(' · ')}</p>
       </div>
       <div className="rsvp-card">
-        {submitted ? (
-          <motion.div className="confirmation" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-            <div className="confirmation-mark"><Check size={26} /></div>
-            <p className="eyebrow">Your reply is with us</p>
-            <h3>Thank you, {name.trim().split(' ')[0]}.</h3>
-            <p className="body-copy">{attendance === 'yes'
-              ? 'We cannot wait to celebrate with you. Save us a dance!'
-              : attendance === 'maybe'
-                ? 'Thank you for letting us know. We hope you can join us.'
-                : 'We will miss you dearly and will be thinking of you on our special day.'}</p>
-            {voice.audioBlob && <p className="upload-success"><Check size={15} /> Your voice message was safely delivered.</p>}
-            <span className="signature">With love, {wedding.firstName} & {wedding.secondName}</span>
-          </motion.div>
-        ) : (
-          <form onSubmit={handleSubmit}>
-            <div className="form-heading">
-              <p className="eyebrow">A little note back</p>
-              <h3>Kindly reply</h3>
-            </div>
-            <label className="field-label" htmlFor="guest-name">Your name <span>*</span></label>
-            <input id="guest-name" name="name" autoComplete="name" required maxLength={120} value={name} onChange={(event) => setName(event.target.value)} placeholder="The name on your invitation" />
-            <label className="field-label" htmlFor="guest-phone">Phone number <span className="optional">(optional)</span></label>
-            <input id="guest-phone" name="phone" type="tel" autoComplete="tel" maxLength={40} value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="+91 00000 00000" />
-            <fieldset className="attendance-fieldset">
-              <legend className="field-label">Will you join us? <span>*</span></legend>
-              <div className="attendance-options">
-                {attendanceOptions.map((option) => (
-                  <label className={attendance === option.value ? 'attendance-option selected' : 'attendance-option'} key={option.value}>
-                    <input type="radio" name="attendance" value={option.value} checked={attendance === option.value} onChange={() => setAttendance(option.value)} />
-                    <span className="radio-dot" />
-                    <span>{option.label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-            {attendance === 'yes' && (
-              <div className="attendees-group">
-                <label className="field-label" htmlFor="attendee-count">How many of you will be there? <span>*</span></label>
-                <div className="count-control">
-                  <button type="button" aria-label="Remove one attendee" onClick={() => changeCount(attendeeCount - 1)} disabled={attendeeCount <= 1}>−</button>
-                  <input id="attendee-count" type="number" min={1} max={12} value={attendeeCount} onChange={(event) => changeCount(Number(event.target.value))} aria-describedby="attendee-hint" />
-                  <button type="button" aria-label="Add one attendee" onClick={() => changeCount(attendeeCount + 1)} disabled={attendeeCount >= 12}>+</button>
-                </div>
-                <p className="field-hint" id="attendee-hint">Including you · Up to 12 guests per invitation</p>
-                {companions.map((guest, index) => (
-                  <div key={index}>
-                    <label className="field-label" htmlFor={`companion-${index}`}>Guest {index + 1} full name <span>*</span></label>
-                    <input id={`companion-${index}`} required maxLength={120} value={guest} onChange={(event) => setCompanions((current) => current.map((name, currentIndex) => currentIndex === index ? event.target.value : name))} placeholder="First and last name" />
-                  </div>
-                ))}
-                <label className="field-label" htmlFor="dietary">Dietary preferences <span className="optional">(optional)</span></label>
-                <input id="dietary" name="dietary" maxLength={300} value={dietary} onChange={(event) => setDietary(event.target.value)} placeholder="Vegetarian, allergies, or other requirements" />
-              </div>
-            )}
-            {attendance === 'no' && <p className="decline-note">We will miss you. You are welcome to leave us a note below.</p>}
-            {attendance === 'maybe' && <p className="decline-note">No worries at all. Share a note, and you can always update us later.</p>}
-            <label className="field-label" htmlFor="requests">Special requests <span className="optional">(optional)</span></label>
-            <textarea id="requests" name="requests" maxLength={1000} rows={2} value={requests} onChange={(event) => setRequests(event.target.value)} placeholder="Let us know how we can make you comfortable" />
-            <label className="field-label" htmlFor="message">A message for us <span className="optional">(optional)</span></label>
-            <textarea id="message" name="message" maxLength={2000} rows={3} value={message} onChange={(event) => setMessage(event.target.value)} placeholder="A little note to the happy couple…" />
-            <div className="voice-box">
-              <div className="voice-heading">
-                <div className="voice-icon"><Mic size={17} /></div>
-                <div><strong>Leave us a little voice note</strong><span>Optional · Up to 3 minutes, 3 MB</span></div>
-                <span className="voice-duration">{formatDuration(voice.seconds)}</span>
-              </div>
-              <div className="voice-controls">
-                <button type="button" className={voice.recording ? 'record-button is-recording' : 'record-button'} onClick={() => void voice.toggleRecording()}>
-                  <span className="record-dot" />{voice.recording ? 'Stop recording' : voice.audioBlob ? 'Record again' : 'Start recording'}
-                </button>
-                {voice.audioUrl && (
-                  <>
-                    <audio controls src={voice.audioUrl} aria-label="Play back your voice message" />
-                    <button type="button" className="audio-remove" onClick={voice.removeRecording} aria-label="Delete voice message"><X size={16} /></button>
-                  </>
-                )}
-              </div>
-              {(voice.error || voice.recording) && <p className={voice.error ? 'voice-hint error-text' : 'voice-hint'} role="status">{voice.error || 'Recording in progress… Select stop recording when you are finished.'}</p>}
-              {voice.audioBlob && !voice.error && <p className="voice-hint">Ready to send with your RSVP.</p>}
-            </div>
-            {error && <p className="form-error" role="alert">{error}</p>}
-            <button className="button button-dark submit-button" type="submit" disabled={sending || voice.recording}>
-              {sending ? <><span className="spinner" /> Sending your reply…</> : <>Send with love <ArrowRight size={16} /></>}
-            </button>
-            <p className="privacy-note"><Heart size={12} /> Your details are shared only with the wedding hosts.</p>
-          </form>
-        )}
+        <p className="eyebrow">A little note back</p>
+        <h3>Kindly reply</h3>
+        <p className="body-copy">Please let us know if you can celebrate with us by contacting:</p>
+        <p className="rsvp-contact">{wedding.rsvpContacts.join(' · ')}</p>
       </div>
     </section>
   )
